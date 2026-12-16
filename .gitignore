@@ -1,0 +1,8 @@
+# ---- Secrets and credentials: never commit ----
+.env
+.env.*
+.aws/
+credentials
+credentials.json
+*.pem
+*.key
