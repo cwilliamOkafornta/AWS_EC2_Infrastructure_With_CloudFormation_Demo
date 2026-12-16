@@ -1,0 +1,178 @@
+AWSTemplateFormatVersion: 2010-09-09
+Description: WebServer
+
+Parameters:
+  VpcCidrBlock:
+    Type: String
+    Default: 10.0.0.0/16
+
+  PublicSubnetCidr:
+    Type: String
+    Default: 10.0.1.0/24
+
+  PrivateSubnetCidr:
+    Type: String
+    Default: 10.0.2.0/24
+
+  AmazonLinuxAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-minimal-kernel-default-x86_64
+
+  KeyName:
+    Type: AWS::EC2::KeyPair::KeyName
+    Default: vockey
+
+Resources:
+
+  # EC2 Instance 
+  WebServerInstance:
+    Type: AWS::EC2::Instance
+    DependsOn:
+    - DemoPublicRoute
+    - PublicRouteTableAssociation
+    Properties:
+      ImageId: !Ref AmazonLinuxAmiId
+      InstanceType: t3.micro
+      SecurityGroupIds:
+      - !Ref SshSecurityGroup
+      - !Ref HttpSecurityGroup
+      SubnetId: !Ref DemoPublicSubnet
+      KeyName: !Ref KeyName
+      Tags:
+      - Key: Name
+        Value: Web Server
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash -xe
+          dnf install -y httpd
+          systemctl enable httpd && systemctl start httpd
+
+  # VPC
+  DemoVPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VpcCidrBlock
+      EnableDnsHostnames: true
+      EnableDnsSupport: true
+      Tags:
+      - Key: Name
+        Value: Demo VPC
+
+  #Internet Gateway
+  DemoInternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+      - Key: Name
+        Value: IGW
+
+  DemoIgwAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref DemoVPC
+      InternetGatewayId: !Ref DemoInternetGateway
+
+  # Public Subnet 
+  DemoPublicSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      MapPublicIpOnLaunch: true
+      VpcId: !Ref DemoVPC
+      CidrBlock: !Ref PublicSubnetCidr
+      AvailabilityZone: !Select
+        - 0
+        - !GetAZs
+          Ref: AWS::Region
+      Tags:
+      - Key: Name
+        Value: Public Subnet
+
+  # Private Subnet
+  DemoPrivateSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref DemoVPC
+      CidrBlock: !Ref PrivateSubnetCidr
+      AvailabilityZone: !Select
+        - 0
+        - !GetAZs
+          Ref: AWS::Region
+      Tags:
+      - Key: Name
+        Value: Private Subnet
+
+  # Route Table
+  DemoPublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId:
+        Ref: DemoVPC
+      Tags:
+      - Key: Name
+        Value: Public RTB
+
+  DemoPrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId:
+        Ref: DemoVPC
+      Tags:
+      - Key: Name
+        Value: Private RTB
+
+  DemoPublicRoute:
+    Type: AWS::EC2::Route
+    DependsOn: DemoIgwAttachment
+    Properties:
+      RouteTableId: !Ref DemoPublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref DemoInternetGateway
+
+  # Route Table Association
+  PublicRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref DemoPublicSubnet
+      RouteTableId: !Ref DemoPublicRouteTable
+
+  PrivateRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref DemoPrivateSubnet
+      RouteTableId: !Ref DemoPrivateRouteTable
+
+  # Security Group
+  SshSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Enable SSH access via port 22
+      SecurityGroupIngress:
+      - IpProtocol: tcp
+        FromPort: 22
+        ToPort: 22
+        CidrIp: 0.0.0.0/0
+      VpcId: !Ref DemoVPC
+      Tags:
+      - Key: Name
+        Value: SSH-sg
+
+  HttpSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Enable Http access via port 80
+      SecurityGroupIngress:
+      - IpProtocol: tcp
+        FromPort: 80
+        ToPort: 80
+        CidrIp: 0.0.0.0/0
+      VpcId: !Ref DemoVPC
+      Tags:
+      - Key: Name
+        Value: HTTP-sg
+
+Outputs:
+  DemoVPCDefaultSecurityGroup:
+    Value: !Sub ${DemoVPC.DefaultSecurityGroup}
+
+  WebServerUrl:
+    Value: !Sub http://${WebServerInstance.PublicDnsName}
